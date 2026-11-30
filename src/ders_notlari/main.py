@@ -1,34 +1,62 @@
+import os 
+from datetime import datetime 
+
+from dotenv import load_dotenv  
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import create_engine, text  
+
+load_dotenv()  
+DB_URL = os.environ["DATABASE_URL"].replace("postgresql://", "postgresql+psycopg://", 1) 
+engine = create_engine(DB_URL)  
+
 app = FastAPI(title="Ders Notları API")
+
+
 class NotGirdi(BaseModel):
-     baslik: str = Field(min_length=3, max_length=100)
-     ders: str
-     icerik: str
+    baslik: str = Field(min_length=3, max_length=100)
+    ders: str
+    icerik: str
+
 
 class DersNotu(NotGirdi):
-     id: int
-notlar: list[DersNotu] = []
+    id: int
+    olusturma: datetime  
+
 
 @app.get("/")
 def saglik() -> dict:
     return {"durum": "çalışıyor"}
 
+
 @app.post("/notlar", status_code=201)
 def not_ekle(girdi: NotGirdi) -> DersNotu:
-     yeni = DersNotu(id=len(notlar) +1, **girdi.model_dump())
-     notlar.append(yeni)
-     return yeni
+    with engine.begin() as b: 
+        satir = b.execute(
+            text("INSERT INTO notlar (baslik, ders, icerik) "
+                 "VALUES (:baslik, :ders, :icerik) RETURNING *"),
+            girdi.model_dump(),
+        ).one()
+    return DersNotu(**satir._mapping)
 
 @app.get("/notlar")
 def notlari_listele(ders: str | None = None) -> list[DersNotu]:
-     if ders:
-          return[n for n in notlar if n.ders == ders]
-     return notlar
+    sql = "SELECT * FROM notlar"
+    parametreler = {}
+    if ders:
+        sql += " WHERE ders = :ders"
+        parametreler["ders"] = ders
+    sql += " ORDER BY id"
+    with engine.connect() as b:
+        satirlar = b.execute(text(sql), parametreler).all()
+    return [DersNotu(**s._mapping) for s in satirlar]
 
 @app.get("/notlar/{not_id}")
 def not_getir(not_id: int) -> DersNotu:
-     for n in notlar:
-          if n.id == not_id:
-               return n
-     raise HTTPException(status_code=404, detail="Not bulunamadı")
+    with engine.connect() as b:
+        satir = b.execute(
+            text("SELECT * FROM notlar WHERE id = :id"), {"id": not_id}
+        ).first()
+    if satir is None:
+        raise HTTPException(status_code=404, detail="Not bulunamadı")
+    return DersNotu(**satir._mapping)
