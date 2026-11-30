@@ -88,4 +88,10 @@ async def dosya_yukle(dosya: UploadFile) -> Dosya:
     except IntegrityError:
         raise HTTPException(status_code=409, detail="Bu dosya zaten yüklenmiş")
     return Dosya(**satir._mapping)
+
+@app.get("/dosyalar")
+def dosyalari_listele() -> list[Dosya]:
+    with engine.connect() as b:
+        satirlar = b.execute(text("SELECT * FROM dosyalar ORDER BY id")).all()
+    return [Dosya(**s._mapping) for s in satirlar]
            
