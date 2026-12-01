@@ -1,9 +1,11 @@
 import hashlib
 import os 
 from datetime import datetime 
+from pathlib import Path
 
 from dotenv import load_dotenv  
 from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError  
@@ -11,7 +13,9 @@ from sqlalchemy.exc import IntegrityError
 
 load_dotenv()  
 DB_URL = os.environ["DATABASE_URL"].replace("postgresql://", "postgresql+psycopg://", 1) 
-engine = create_engine(DB_URL)  
+engine = create_engine(DB_URL) 
+KLASOR = Path("veri/yuklenenler")
+KLASOR.mkdir(parents=True, exist_ok=True) 
 
 app = FastAPI(title="Ders Notları API")
 
@@ -85,6 +89,7 @@ async def dosya_yukle(dosya: UploadFile) -> Dosya:
                 {"ad": dosya.filename, "tur": dosya.content_type,
                  "boyut": len(veri), "hash": ozet},
             ).one()
+            (KLASOR / ozet).write_bytes(veri)
     except IntegrityError:
         raise HTTPException(status_code=409, detail="Bu dosya zaten yüklenmiş")
     return Dosya(**satir._mapping)
@@ -94,4 +99,17 @@ def dosyalari_listele() -> list[Dosya]:
     with engine.connect() as b:
         satirlar = b.execute(text("SELECT * FROM dosyalar ORDER BY id")).all()
     return [Dosya(**s._mapping) for s in satirlar]
-           
+
+
+@app.get("/dosyalar/{dosya_id}/indir")
+def dosya_indir(dosya_id: int) -> FileResponse:
+    with engine.connect() as b:
+        satir = b.execute(
+            text("SELECT * FROM dosyalar WHERE id = :id"), {"id": dosya_id}
+        ).first()
+    if satir is None:
+        raise HTTPException(status_code=404, detail="Dosya kaydı bulunamadı")
+    yol = KLASOR / satir.hash
+    if not yol.exists():
+        raise HTTPException(status_code=404, detail="Dosyanın kendisi diskte yok")
+    return FileResponse(yol, media_type=satir.tur, filename=satir.ad)
